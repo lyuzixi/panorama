@@ -506,7 +506,9 @@
         return false;
       }
 
-      viewer = pannellum.viewer("viewer", viewerConfig(item));
+      const config = viewerConfig(item);
+      config.scenes = {};
+      viewer = pannellum.viewer("viewer", config);
       viewerEl.hidden = false;
       emptyEl.hidden = true;
       return true;
@@ -519,8 +521,14 @@
       const item = images[index];
       const sceneId = `pano-${index}`;
 
-      viewer.addScene(sceneId, viewerConfig(item));
-      viewer.loadScene(sceneId, 0, 0, 100);
+      try {
+        viewer.addScene(sceneId, viewerConfig(item));
+        viewer.loadScene(sceneId, 0, 0, 100);
+      } catch (error) {
+        console.error(error);
+        showToast("切换全景图失败，请重试");
+        return;
+      }
 
       renderThumbs();
       updateMeta();
