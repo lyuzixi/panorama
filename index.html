@@ -473,15 +473,18 @@
       return `${item.width}×${item.height} · ${ratio.toFixed(2)}:1${warning}`;
     }
 
-    function viewerConfig(item) {
+    const VIEWER_OPTIONS = {
+      autoLoad: true,
+      showControls: false,
+      showZoomControls: false,
+      showFullscreenButton: false,
+      compass: false
+    };
+
+    function sceneConfig(item) {
       return {
         type: "equirectangular",
         panorama: item.url,
-        autoLoad: true,
-        showControls: false,
-        showZoomControls: false,
-        showFullscreenButton: false,
-        compass: false,
         hfov: 100,
         minHfov: 40,
         maxHfov: 120
@@ -506,8 +509,14 @@
         return false;
       }
 
-      const config = viewerConfig(item);
-      config.scenes = {};
+      const firstSceneId = `pano-${currentIndex}`;
+      const config = {
+        ...VIEWER_OPTIONS,
+        firstScene: firstSceneId,
+        scenes: {
+          [firstSceneId]: sceneConfig(item)
+        }
+      };
       viewer = pannellum.viewer("viewer", config);
       viewerEl.hidden = false;
       emptyEl.hidden = true;
@@ -522,7 +531,7 @@
       const sceneId = `pano-${index}`;
 
       try {
-        viewer.addScene(sceneId, viewerConfig(item));
+        viewer.addScene(sceneId, sceneConfig(item));
         viewer.loadScene(sceneId, 0, 0, 100);
       } catch (error) {
         console.error(error);
