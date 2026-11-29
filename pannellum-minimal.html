@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pannellum · 极简全景</title>
+
+  <link rel="stylesheet" href="https://unpkg.com/pannellum@2.5.7/build/pannellum.css" />
+  <style>
+    html,
+    body {
+      height: 100%;
+      margin: 0;
+      background: #0b0d10;
+    }
+
+    body {
+      overflow: hidden;
+    }
+
+    #panorama {
+      width: 100%;
+      height: 100vh;
+      height: 100dvh;
+    }
+
+    .hint {
+      position: fixed;
+      top: 14px;
+      left: 16px;
+      z-index: 10;
+      margin: 0;
+      color: #fff;
+      font: 500 12px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+      letter-spacing: 0.02em;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <main id="panorama" aria-label="全景视图"></main>
+  <p class="hint">拖拽环视 · 滚轮 / 双指缩放</p>
+
+  <noscript>请启用 JavaScript 以查看全景。</noscript>
+
+  <script src="https://unpkg.com/pannellum@2.5.7/build/pannellum.js"></script>
+  <script>
+    // 换成你自己的等距柱状全景图，例如：./panorama.jpg
+    const PANORAMA_URL = "https://pannellum.org/images/alma.jpg";
+
+    pannellum.viewer("panorama", {
+      type: "equirectangular",
+      panorama: PANORAMA_URL,
+      autoLoad: true,
+      showControls: true,
+      showZoomControls: true,
+      showFullscreenButton: true,
+      compass: true,
+      hfov: 100,
+      minHfov: 50,
+      maxHfov: 120,
+      title: "全景标题",
+      author: "Pannellum 示例图"
+    });
+  </script>
+</body>
+</html>
