@@ -448,20 +448,73 @@
       document.body.classList.add("chrome-hidden");
     }
 
+    function makeThumbnail(img) {
+      return new Promise((resolve) => {
+        const maxWidth = 240;
+        const maxHeight = 160;
+        const scale = Math.min(maxWidth / img.naturalWidth, maxHeight / img.naturalHeight, 1);
+        const width = Math.max(1, Math.round(img.naturalWidth * scale));
+        const height = Math.max(1, Math.round(img.naturalHeight * scale));
+
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(img, 0, 0, width, height);
+
+        const fallback = () => {
+          try {
+            resolve(canvas.toDataURL("image/jpeg", 0.82));
+          } catch (error) {
+            resolve("");
+          }
+        };
+
+        if (typeof canvas.toBlob !== "function") {
+          fallback();
+          return;
+        }
+
+        canvas.toBlob((blob) => {
+          if (blob && blob.type === "image/webp") {
+            resolve(URL.createObjectURL(blob));
+            return;
+          }
+          canvas.toBlob((jpegBlob) => {
+            resolve(jpegBlob ? URL.createObjectURL(jpegBlob) : "");
+          }, "image/jpeg", 0.82);
+        }, "image/webp", 0.82);
+      });
+    }
+
     function readItem(meta) {
       return new Promise((resolve) => {
         const img = new Image();
-        img.onload = () => {
+        if (!meta.file) img.crossOrigin = "anonymous";
+
+        img.onload = async () => {
+          let thumbUrl = "";
+          try {
+            thumbUrl = await makeThumbnail(img);
+          } catch (error) {
+            console.warn("Thumbnail generation failed:", error);
+          }
+
           resolve({
             ...meta,
             width: img.naturalWidth,
             height: img.naturalHeight,
+            thumbUrl,
             remote: !meta.file
           });
         };
+
         img.onerror = () => {
-          resolve({ ...meta, width: 0, height: 0, remote: !meta.file });
+          resolve({ ...meta, width: 0, height: 0, thumbUrl: "", remote: !meta.file });
         };
+
         img.src = meta.url;
       });
     }
@@ -568,7 +621,7 @@
         thumb.setAttribute("aria-label", `查看 ${item.name}`);
 
         const img = document.createElement("img");
-        img.src = item.url;
+        img.src = item.thumbUrl || item.url;
         img.alt = "";
 
         const label = document.createElement("span");
@@ -655,9 +708,17 @@
       syncControls();
     }
 
+    function releaseItem(item) {
+      if (!item) return;
+      if (!item.remote) URL.revokeObjectURL(item.url);
+      if (item.thumbUrl && item.thumbUrl.startsWith("blob:")) {
+        URL.revokeObjectURL(item.thumbUrl);
+      }
+    }
+
     function removeImage(index) {
       const [removed] = images.splice(index, 1);
-      if (removed && !removed.remote) URL.revokeObjectURL(removed.url);
+      releaseItem(removed);
 
       if (images.length === 0) {
         resetViewerState();
@@ -678,9 +739,7 @@
     }
 
     function clearAll() {
-      images.forEach((item) => {
-        if (!item.remote) URL.revokeObjectURL(item.url);
-      });
+      images.forEach(releaseItem);
       images = [];
       resetViewerState();
     }
