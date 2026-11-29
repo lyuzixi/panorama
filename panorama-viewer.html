@@ -517,12 +517,10 @@
 
       currentIndex = index;
       const item = images[index];
+      const sceneId = `pano-${index}`;
 
-      viewer.loadScene(`pano-${index}`, viewerConfig(item));
-      requestAnimationFrame(() => {
-        viewer.setYaw(0);
-        viewer.setPitch(0);
-      });
+      viewer.addScene(sceneId, viewerConfig(item));
+      viewer.loadScene(sceneId, 0, 0, 100);
 
       renderThumbs();
       updateMeta();
