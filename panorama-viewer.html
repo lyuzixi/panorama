@@ -695,6 +695,34 @@
       })));
     }
 
+    const SAMPLE_PART_COUNT = 88;
+
+    async function sampleFromChunks() {
+      const parts = [];
+      let total = 0;
+
+      for (let i = 0; i < SAMPLE_PART_COUNT; i += 1) {
+        const response = await fetch(`./sample-parts/03s.part${i}`);
+        if (!response.ok) throw new Error(`Sample part ${i} failed`);
+        const binary = atob((await response.text()).trim());
+        const bytes = new Uint8Array(binary.length);
+        for (let j = 0; j < binary.length; j += 1) {
+          bytes[j] = binary.charCodeAt(j);
+        }
+        parts.push(bytes);
+        total += bytes.length;
+      }
+
+      const merged = new Uint8Array(total);
+      let offset = 0;
+      parts.forEach((part) => {
+        merged.set(part, offset);
+        offset += part.length;
+      });
+
+      return URL.createObjectURL(new Blob([merged], { type: "image/jpeg" }));
+    }
+
     function exampleObjectURL() {
       const binary = atob(EXAMPLE_BASE64);
       const bytes = new Uint8Array(binary.length);
@@ -704,15 +732,30 @@
       return URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
     }
 
-    function loadSample() {
-      const isLocalFile = location.protocol === "file:";
-      const url = isLocalFile ? exampleObjectURL() : "./03.jpg";
-      addItems([{
-        file: null,
-        url,
-        name: isLocalFile ? "示例 · 03.jpg（预览版）" : "示例 · 03.jpg",
-        revoke: isLocalFile
-      }]);
+    async function loadSample() {
+      if (location.protocol === "file:") {
+        addItems([{
+          file: null,
+          url: exampleObjectURL(),
+          name: "示例 · 03.jpg（预览版）",
+          revoke: true
+        }]);
+        return;
+      }
+
+      try {
+        const url = await sampleFromChunks();
+        addItems([{ file: null, url, name: "示例 · 03.jpg（原图）", revoke: true }]);
+      } catch (error) {
+        console.error(error);
+        showToast("原图示例加载失败，改用预览版");
+        addItems([{
+          file: null,
+          url: exampleObjectURL(),
+          name: "示例 · 03.jpg（预览版）",
+          revoke: true
+        }]);
+      }
     }
 
     function resetViewerState() {
