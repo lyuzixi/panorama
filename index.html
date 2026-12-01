@@ -635,11 +635,11 @@
 
     if (!canFullscreen) fullscreenBtn.hidden = true;
 
-    function showToast(message) {
+    function showToast(message, duration = 2400) {
       toastEl.textContent = message;
       toastEl.classList.add("show");
       clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2400);
+      toastTimer = setTimeout(() => toastEl.classList.remove("show"), duration);
     }
 
     function revealChrome(duration = 3200) {
@@ -706,6 +706,130 @@
       });
     }
 
+    let maxTextureSize = null;
+
+    function detectMaxTextureSize() {
+      if (maxTextureSize) return maxTextureSize;
+
+      maxTextureSize = 2048;
+      try {
+        const canvas = document.createElement("canvas");
+        const gl = canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
+        if (gl) {
+          maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 2048;
+          const lose = gl.getExtension("WEBGL_lose_context");
+          if (lose) lose.loseContext();
+        }
+      } catch (error) {
+        console.warn("WebGL probe failed:", error);
+      }
+      return maxTextureSize;
+    }
+
+    // Pannellum 对等距柱状图的限制是 max(宽 / 2, 高) <= MAX_TEXTURE_SIZE
+    function fitScale(width, height) {
+      const limit = detectMaxTextureSize() * 0.98;
+      let scale = Math.min(1, (limit * 2) / width, limit / height);
+
+      // 触摸设备再按画布总面积收一次，避免超大 canvas 分配失败
+      if (isTouch) {
+        const maxArea = 16777216;
+        if (width * height * scale * scale > maxArea) {
+          scale = Math.min(scale, Math.sqrt(maxArea / (width * height)));
+        }
+      }
+
+      return Math.max(scale, 0);
+    }
+
+    function withTimeout(promise, ms) {
+      return Promise.race([
+        promise,
+        new Promise((resolve) => setTimeout(() => resolve(""), ms))
+      ]);
+    }
+
+    function drawToBlobUrl(img, width, height, quality) {
+      return new Promise((resolve) => {
+        try {
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+
+          const ctx = canvas.getContext("2d");
+          if (!ctx) {
+            resolve("");
+            return;
+          }
+
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = "high";
+          ctx.drawImage(img, 0, 0, width, height);
+
+          const finish = (blob) => {
+            if (blob) {
+              resolve(URL.createObjectURL(blob));
+              return;
+            }
+            try {
+              resolve(canvas.toDataURL("image/jpeg", quality));
+            } catch (error) {
+              resolve("");
+            }
+          };
+
+          if (typeof canvas.toBlob !== "function") {
+            finish(null);
+            return;
+          }
+
+          canvas.toBlob((blob) => {
+            if (blob && blob.type === "image/webp") {
+              resolve(URL.createObjectURL(blob));
+              return;
+            }
+            canvas.toBlob((jpegBlob) => finish(jpegBlob), "image/jpeg", quality);
+          }, "image/webp", quality);
+        } catch (error) {
+          console.warn("Downscale failed:", error);
+          resolve("");
+        }
+      });
+    }
+
+    async function fitPanorama(img, sourceUrl) {
+      const scale = fitScale(img.naturalWidth, img.naturalHeight);
+
+      if (scale >= 0.999) {
+        return {
+          url: sourceUrl,
+          width: img.naturalWidth,
+          height: img.naturalHeight,
+          downscaled: false
+        };
+      }
+
+      let attempt = scale;
+      for (let i = 0; i < 3; i += 1) {
+        const width = Math.max(1, Math.floor(img.naturalWidth * attempt));
+        const height = Math.max(1, Math.floor(img.naturalHeight * attempt));
+        const url = await withTimeout(drawToBlobUrl(img, width, height, 0.92), 20000);
+
+        if (url) {
+          return { url, width, height, downscaled: true };
+        }
+
+        attempt *= 0.7;
+      }
+
+      return {
+        url: sourceUrl,
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+        downscaled: false
+      };
+    }
+
     function readItem(meta) {
       return new Promise((resolve) => {
         const img = new Image();
@@ -713,16 +837,34 @@
 
         img.onload = async () => {
           let thumbUrl = "";
+          let pano = {
+            url: meta.url,
+            width: img.naturalWidth,
+            height: img.naturalHeight,
+            downscaled: false
+          };
+
           try {
-            thumbUrl = await makeThumbnail(img);
+            pano = await fitPanorama(img, meta.url);
+          } catch (error) {
+            console.warn("Panorama fitting failed:", error);
+          }
+
+          try {
+            thumbUrl = await withTimeout(makeThumbnail(img), 8000);
           } catch (error) {
             console.warn("Thumbnail generation failed:", error);
           }
 
           resolve({
             ...meta,
+            url: pano.url,
+            sourceUrl: meta.url,
             width: img.naturalWidth,
             height: img.naturalHeight,
+            renderWidth: pano.width,
+            renderHeight: pano.height,
+            downscaled: pano.downscaled,
             thumbUrl,
             remote: !meta.file
           });
@@ -740,7 +882,8 @@
       if (!item || !item.width || !item.height) return item ? item.name : "";
       const ratio = item.width / item.height;
       const warning = Math.abs(ratio - 2) > 0.15 ? " · 非 2:1，可能变形" : "";
-      return `${item.width}×${item.height} · ${ratio.toFixed(2)}:1${warning}`;
+      const scaled = item.downscaled ? ` · 已缩至 ${item.renderWidth}×${item.renderHeight}` : "";
+      return `${item.width}×${item.height} · ${ratio.toFixed(2)}:1${warning}${scaled}`;
     }
 
     const VIEWER_OPTIONS = {
@@ -876,7 +1019,10 @@
         return;
       }
 
+      const slowTimer = setTimeout(() => showToast("正在按设备能力处理图片…", 20000), 400);
       const prepared = await Promise.all(rawItems.map(readItem));
+      clearTimeout(slowTimer);
+
       const startIndex = images.length;
       images.push(...prepared);
 
@@ -893,6 +1039,12 @@
       renderThumbs();
       updateMeta();
       syncControls();
+
+      const fitted = prepared.find((item) => item.downscaled);
+      if (fitted) {
+        showToast(`图片超出设备上限，已缩至 ${fitted.renderWidth}×${fitted.renderHeight}`);
+      }
+
       hideChrome();
     }
 
@@ -957,6 +1109,7 @@
       }
 
       try {
+        showToast("正在下载示例原图（约 44 MB）…", 60000);
         const url = await sampleFromChunks();
         addItems([{ file: null, url, name: "示例 · 03.jpg（原图）", revoke: true }]);
       } catch (error) {
@@ -980,12 +1133,15 @@
       syncControls();
     }
 
+    function maybeRevoke(url) {
+      if (url && String(url).startsWith("blob:")) URL.revokeObjectURL(url);
+    }
+
     function releaseItem(item) {
       if (!item) return;
-      if (item.revoke || !item.remote) URL.revokeObjectURL(item.url);
-      if (item.thumbUrl && item.thumbUrl.startsWith("blob:")) {
-        URL.revokeObjectURL(item.thumbUrl);
-      }
+      maybeRevoke(item.url);
+      if (item.sourceUrl !== item.url) maybeRevoke(item.sourceUrl);
+      maybeRevoke(item.thumbUrl);
     }
 
     function removeImage(index) {
