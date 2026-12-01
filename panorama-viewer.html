@@ -705,7 +705,14 @@
     }
 
     function loadSample() {
-      addItems([{ file: null, url: exampleObjectURL(), name: "示例 · 03.jpg", revoke: true }]);
+      const isLocalFile = location.protocol === "file:";
+      const url = isLocalFile ? exampleObjectURL() : "./03.jpg";
+      addItems([{
+        file: null,
+        url,
+        name: isLocalFile ? "示例 · 03.jpg（预览版）" : "示例 · 03.jpg",
+        revoke: isLocalFile
+      }]);
     }
 
     function resetViewerState() {
