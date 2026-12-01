@@ -704,11 +704,7 @@
       for (let i = 0; i < SAMPLE_PART_COUNT; i += 1) {
         const response = await fetch(`./sample-parts/03s.part${i}`);
         if (!response.ok) throw new Error(`Sample part ${i} failed`);
-        const binary = atob((await response.text()).trim());
-        const bytes = new Uint8Array(binary.length);
-        for (let j = 0; j < binary.length; j += 1) {
-          bytes[j] = binary.charCodeAt(j);
-        }
+        const bytes = new Uint8Array(await response.arrayBuffer());
         parts.push(bytes);
         total += bytes.length;
       }
