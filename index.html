@@ -617,6 +617,8 @@
     const mobileQuery = window.matchMedia("(max-width: 720px)");
     const touchQuery = window.matchMedia("(hover: none), (pointer: coarse)");
     const isTouch = touchQuery.matches;
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
+      || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
     const canFullscreen = typeof document.documentElement.requestFullscreen === "function"
       || typeof document.documentElement.webkitRequestFullscreen === "function";
 
@@ -731,8 +733,8 @@
       const limit = detectMaxTextureSize() * 0.98;
       let scale = Math.min(1, (limit * 2) / width, limit / height);
 
-      // 触摸设备再按画布总面积收一次，避免超大 canvas 分配失败
-      if (isTouch) {
+      // Safari 的画布总面积上限是 16777216 像素，超出会画不出内容
+      if (isIOS) {
         const maxArea = 16777216;
         if (width * height * scale * scale > maxArea) {
           scale = Math.min(scale, Math.sqrt(maxArea / (width * height)));
