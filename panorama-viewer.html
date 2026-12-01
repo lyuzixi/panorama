@@ -17,6 +17,7 @@
       --muted: #9aa3af;
       --accent: #f0b27a;
       --accent-ink: #1a1207;
+      --actionbar-h: 0px;
     }
 
     * {
@@ -391,6 +392,84 @@
       transform: translate(-50%, 0);
     }
 
+    /* 视角跟随（陀螺仪）按钮：悬浮在底部工具条上方，随界面控件一同显隐 */
+    .gyro-btn {
+      position: fixed;
+      right: calc(16px + env(safe-area-inset-right));
+      bottom: calc(var(--actionbar-h) + 94px + env(safe-area-inset-bottom));
+      z-index: 9;
+      display: none;
+      align-items: center;
+      gap: 8px;
+      min-height: 40px;
+      padding: 0 15px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 999px;
+      background: rgba(13, 16, 20, 0.72);
+      -webkit-backdrop-filter: blur(12px) saturate(1.1);
+      backdrop-filter: blur(12px) saturate(1.1);
+      color: var(--text);
+      font-size: 12.5px;
+      line-height: 1.2;
+      cursor: pointer;
+      opacity: 0;
+      transform: translateY(6px);
+      pointer-events: none;
+      touch-action: manipulation;
+      transition: opacity 0.22s ease, transform 0.22s ease, background 0.2s ease,
+        border-color 0.2s ease, color 0.2s ease;
+    }
+
+    .gyro-btn.is-available {
+      display: inline-flex;
+    }
+
+    body:not(.chrome-hidden) .gyro-btn.is-available {
+      opacity: 1;
+      transform: none;
+      pointer-events: auto;
+    }
+
+    .gyro-btn:hover:not(:disabled) {
+      background: rgba(30, 35, 42, 0.88);
+      border-color: rgba(255, 255, 255, 0.26);
+    }
+
+    .gyro-btn:active:not(:disabled) {
+      transform: translateY(1px);
+    }
+
+    .gyro-btn:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .gyro-btn svg {
+      width: 17px;
+      height: 17px;
+      flex: 0 0 auto;
+    }
+
+    .gyro-btn .dot {
+      width: 6px;
+      height: 6px;
+      margin-left: 1px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.32);
+      transition: background 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .gyro-btn.is-on {
+      border-color: rgba(240, 178, 122, 0.68);
+      background: rgba(240, 178, 122, 0.15);
+      color: #ffd7ad;
+    }
+
+    .gyro-btn.is-on .dot {
+      background: var(--accent);
+      box-shadow: 0 0 0 4px rgba(240, 178, 122, 0.16);
+    }
+
     @media (max-width: 720px) {
       :root {
         --actionbar-h: 61px;
@@ -515,6 +594,14 @@
         font-size: 12px;
         text-align: center;
       }
+
+      .gyro-btn {
+        right: calc(14px + env(safe-area-inset-right));
+        bottom: calc(var(--actionbar-h) + 82px + env(safe-area-inset-bottom));
+        min-height: 38px;
+        padding: 0 13px;
+        font-size: 12px;
+      }
     }
 
     @media (max-height: 430px) and (orientation: landscape) {
@@ -533,6 +620,10 @@
       .thumb {
         width: 84px;
         height: 47px;
+      }
+
+      .gyro-btn {
+        bottom: calc(var(--actionbar-h) + 72px + env(safe-area-inset-bottom));
       }
     }
   </style>
@@ -582,6 +673,16 @@
     <footer class="filmstrip" id="filmstrip" hidden></footer>
 
     <div class="actionbar" id="actionbar" aria-label="操作栏"></div>
+
+    <button class="gyro-btn" id="gyroBtn" type="button" aria-pressed="false" title="视角跟随设备转动">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="3.1" />
+        <ellipse cx="12" cy="12" rx="9.1" ry="4.3" />
+        <ellipse cx="12" cy="12" rx="4.3" ry="9.1" />
+      </svg>
+      <span class="gyro-label">视角跟随</span>
+      <span class="dot" aria-hidden="true"></span>
+    </button>
   </div>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -607,6 +708,7 @@
     const resetBtn = document.getElementById("resetBtn");
     const fullscreenBtn = document.getElementById("fullscreenBtn");
     const clearBtn = document.getElementById("clearBtn");
+    const gyroBtn = document.getElementById("gyroBtn");
 
     let viewer = null;
     let images = [];
@@ -906,12 +1008,276 @@
       };
     }
 
+    /* ---------------- 视角跟随（设备方向感应） ---------------- */
+
+    const gyro = {
+      supported: typeof window.DeviceOrientationEvent !== "undefined",
+      active: false,
+      calibrated: false,
+      samples: 0,
+      yawDeg: null,
+      pitchDeg: null,
+      offsetYaw: 0,
+      offsetPitch: 0,
+      smoothYaw: 0,
+      smoothPitch: 0,
+      lastYaw: null,
+      lastPitch: null,
+      raf: 0,
+      waitTimer: null
+    };
+
+    gyro.eligible = gyro.supported
+      && (isTouch || /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
+
+    function normalizeAngle(value) {
+      return ((value + 180) % 360 + 360) % 360 - 180;
+    }
+
+    function quatMultiply(a, b) {
+      return {
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+        x: a.x * b.w + a.w * b.x + a.y * b.z - a.z * b.y,
+        y: a.y * b.w + a.w * b.y + a.z * b.x - a.x * b.z,
+        z: a.z * b.w + a.w * b.z + a.x * b.y - a.y * b.x
+      };
+    }
+
+    // 屏幕旋转角，等价于已废弃的 window.orientation
+    function screenAngle() {
+      const orientation = window.screen && window.screen.orientation;
+      if (orientation && typeof orientation.angle === "number") {
+        return orientation.angle > 180 ? orientation.angle - 360 : orientation.angle;
+      }
+      return typeof window.orientation === "number" ? window.orientation : 0;
+    }
+
+    // 与 Pannellum 内部一致的姿态解算：设备四元数 → 视角朝向
+    function orientationToView(event) {
+      const beta = event.beta;
+      const gamma = event.gamma;
+      if (beta === null && gamma === null) return null;
+
+      const half = Math.PI / 360;
+      const ca = Math.cos((event.alpha || 0) * half);
+      const sa = Math.sin((event.alpha || 0) * half);
+      const cb = Math.cos((beta || 0) * half);
+      const sb = Math.sin((beta || 0) * half);
+      const cg = Math.cos((gamma || 0) * half);
+      const sg = Math.sin((gamma || 0) * half);
+
+      let q = {
+        w: ca * cb * cg - sa * sb * sg,
+        x: ca * sb * cg - sa * cb * sg,
+        y: ca * cb * sg + sa * sb * cg,
+        z: ca * sb * sg + sa * cb * cg
+      };
+
+      // 设备坐标系 → 相机视角坐标系
+      q = quatMultiply(q, { w: Math.SQRT1_2, x: -Math.SQRT1_2, y: 0, z: 0 });
+
+      // 抵消屏幕旋转（横屏 / 竖屏）
+      const tilt = -screenAngle() * half;
+      q = quatMultiply(q, { w: Math.cos(tilt), x: 0, y: -Math.sin(tilt), z: 0 });
+
+      const pitch = Math.atan2(2 * (q.w * q.x + q.y * q.z), 1 - 2 * (q.x * q.x + q.y * q.y)) * 180 / Math.PI;
+      const yaw = -Math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z)) * 180 / Math.PI;
+
+      if (!Number.isFinite(yaw) || !Number.isFinite(pitch)) return null;
+      return { yaw, pitch };
+    }
+
+    function updateGyroButton() {
+      const available = gyro.eligible && currentIndex >= 0;
+      gyroBtn.classList.toggle("is-available", available);
+      gyroBtn.classList.toggle("is-on", gyro.active);
+      gyroBtn.setAttribute("aria-pressed", gyro.active ? "true" : "false");
+      gyroBtn.title = gyro.active ? "关闭视角跟随" : "视角跟随设备转动";
+      const label = gyroBtn.querySelector(".gyro-label");
+      if (label) label.textContent = gyro.active ? "跟随中" : "视角跟随";
+    }
+
+    // 让设备当前朝向对齐屏幕中心，避免开启瞬间画面跳动
+    function gyroAlignToView() {
+      if (!gyro.active || !viewer) return;
+      const yaw = viewer.getYaw();
+      const pitch = viewer.getPitch();
+      gyro.offsetYaw = gyro.yawDeg === null ? 0 : normalizeAngle(yaw - gyro.yawDeg);
+      gyro.offsetPitch = 0;
+      gyro.smoothYaw = yaw;
+      gyro.smoothPitch = pitch;
+      gyro.lastYaw = null;
+      gyro.lastPitch = null;
+    }
+
+    function handleOrientation(event) {
+      if (!gyro.active) return;
+
+      const view = orientationToView(event);
+      if (!view) return;
+
+      gyro.samples += 1;
+      if (gyro.samples <= 2) return; // 丢掉前两帧，等传感器稳定
+
+      if (gyro.waitTimer) {
+        clearTimeout(gyro.waitTimer);
+        gyro.waitTimer = null;
+      }
+
+      if (!gyro.calibrated) {
+        gyro.calibrated = true;
+        gyro.yawDeg = view.yaw;
+        gyro.pitchDeg = view.pitch;
+        gyroAlignToView();
+        updateGyroButton();
+        showToast("视角跟随已开启，转动设备即可环视");
+        revealChrome(2400);
+      }
+
+      gyro.yawDeg = view.yaw;
+      gyro.pitchDeg = view.pitch;
+
+      // 传感器事件本身也驱动一次，避免个别环境 rAF 被节流
+      applyGyroView();
+    }
+
+    function applyGyroView() {
+      if (!gyro.active || !viewer || gyro.yawDeg === null) return;
+
+      // 跟随状态下拖动画面时，把位移并入偏移量，避免视角被立刻拉回
+      const currentYaw = viewer.getYaw();
+      const currentPitch = viewer.getPitch();
+
+      if (gyro.lastYaw !== null) {
+        const deltaYaw = normalizeAngle(currentYaw - gyro.lastYaw);
+        if (Math.abs(deltaYaw) > 0.002 && Math.abs(deltaYaw) < 40) {
+          gyro.offsetYaw = normalizeAngle(gyro.offsetYaw + deltaYaw);
+        }
+        const deltaPitch = currentPitch - gyro.lastPitch;
+        if (Math.abs(deltaPitch) > 0.002 && Math.abs(deltaPitch) < 40) {
+          gyro.offsetPitch += deltaPitch;
+        }
+      }
+
+      const targetYaw = gyro.yawDeg + gyro.offsetYaw;
+      const targetPitch = Math.max(-89, Math.min(89, gyro.pitchDeg + gyro.offsetPitch));
+
+      const yawDiff = normalizeAngle(targetYaw - gyro.smoothYaw);
+      const pitchDiff = targetPitch - gyro.smoothPitch;
+
+      if (Math.abs(yawDiff) < 0.02 && Math.abs(pitchDiff) < 0.02) return;
+
+      gyro.smoothYaw = normalizeAngle(gyro.smoothYaw + yawDiff * 0.35);
+      gyro.smoothPitch += pitchDiff * 0.35;
+
+      viewer.setYaw(gyro.smoothYaw, 0);
+      viewer.setPitch(gyro.smoothPitch, 0);
+
+      gyro.lastYaw = viewer.getYaw();
+      gyro.lastPitch = viewer.getPitch();
+    }
+
+    function gyroTick() {
+      if (!gyro.active) return;
+      gyro.raf = requestAnimationFrame(gyroTick);
+      applyGyroView();
+    }
+
+    function startGyro() {
+      gyro.active = true;
+      gyro.calibrated = false;
+      gyro.samples = 0;
+      gyro.yawDeg = null;
+      gyro.pitchDeg = null;
+      gyro.lastYaw = null;
+      gyro.lastPitch = null;
+      gyro.offsetPitch = 0;
+
+      window.addEventListener("deviceorientation", handleOrientation, true);
+      updateGyroButton();
+
+      cancelAnimationFrame(gyro.raf);
+      gyro.raf = requestAnimationFrame(gyroTick);
+
+      gyro.waitTimer = setTimeout(() => {
+        gyro.waitTimer = null;
+        if (gyro.active && !gyro.calibrated) {
+          stopGyro();
+          showToast("没有收到方向数据：设备可能不支持，或需要在 HTTPS 下打开");
+        }
+      }, 2500);
+    }
+
+    function stopGyro(message) {
+      if (!gyro.active) return;
+
+      gyro.active = false;
+      gyro.calibrated = false;
+      gyro.yawDeg = null;
+      gyro.pitchDeg = null;
+      gyro.samples = 0;
+
+      window.removeEventListener("deviceorientation", handleOrientation, true);
+      cancelAnimationFrame(gyro.raf);
+      gyro.raf = 0;
+      clearTimeout(gyro.waitTimer);
+      gyro.waitTimer = null;
+
+      updateGyroButton();
+      if (message) showToast(message);
+    }
+
+    function requestOrientationAccess() {
+      const DeviceOrientation = window.DeviceOrientationEvent;
+      if (!DeviceOrientation) return Promise.resolve(false);
+      if (typeof DeviceOrientation.requestPermission !== "function") return Promise.resolve(true);
+
+      try {
+        return Promise.race([
+          DeviceOrientation.requestPermission().then((state) => state === "granted"),
+          new Promise((resolve) => setTimeout(() => resolve(false), 8000))
+        ]);
+      } catch (error) {
+        console.warn("Orientation permission denied:", error);
+        return Promise.resolve(false);
+      }
+    }
+
+    async function toggleGyro() {
+      if (gyro.active) {
+        stopGyro("已关闭视角跟随");
+        return;
+      }
+
+      if (!gyro.eligible) {
+        showToast("当前设备不支持方向感应");
+        return;
+      }
+
+      if (!viewer || currentIndex < 0) {
+        showToast("先打开一张全景图");
+        return;
+      }
+
+      const granted = await requestOrientationAccess();
+      if (!granted) {
+        showToast("未获得方向权限，请在浏览器设置中允许后重试");
+        return;
+      }
+
+      startGyro();
+      if (typeof navigator.vibrate === "function") navigator.vibrate(8);
+    }
+
+    gyroBtn.addEventListener("click", toggleGyro);
+
     function syncControls() {
       const hasImage = images.length > 0 && currentIndex >= 0;
       resetBtn.disabled = !hasImage;
       fullscreenBtn.disabled = !hasImage;
       clearBtn.disabled = images.length === 0;
       fullscreenBtn.textContent = document.fullscreenElement ? "退出全屏" : "全屏";
+      updateGyroButton();
     }
 
     function updateMeta() {
@@ -953,6 +1319,8 @@
         showToast("切换全景图失败，请重试");
         return;
       }
+
+      if (gyro.active) gyroAlignToView();
 
       renderThumbs();
       updateMeta();
@@ -1127,6 +1495,7 @@
     }
 
     function resetViewerState() {
+      if (gyro.active) stopGyro();
       viewerEl.hidden = true;
       emptyEl.hidden = false;
       filmstrip.hidden = true;
@@ -1176,6 +1545,15 @@
 
     function resetView() {
       if (!viewer || currentIndex < 0) return;
+
+      if (gyro.active) {
+        // 跟随模式下只把当前手臂朝向对回画面正中，俯仰仍跟随设备
+        gyro.offsetYaw = gyro.yawDeg === null ? 0 : normalizeAngle(-gyro.yawDeg);
+        gyro.smoothYaw = viewer.getYaw();
+        gyro.lastYaw = null;
+        return;
+      }
+
       viewer.setYaw(0);
       viewer.setPitch(0);
       viewer.setHfov(100);
@@ -1227,6 +1605,9 @@
         else hideChrome();
       } else if (key === "r") {
         resetView();
+      } else if (key === "g") {
+        event.preventDefault();
+        toggleGyro();
       } else if (key === "f") {
         toggleFullscreen();
       } else if (event.key === "ArrowRight" && images.length > 1) {
